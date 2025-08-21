@@ -69,15 +69,7 @@ class MainWindow(QMainWindow):
     def open_serial_port(self):
         print(f"Running open_serial_port...")
         s = self.m_settings.settings()
-        # self.m_serial.port = s.name
-        # self.m_serial.baudrate = s.baud_rate
-        # self.m_serial.bytesize = s.data_bits
-        # self.m_serial.parity = s.parity
-        # self.m_serial.stopbits = s.stop_bits
-        # self.m_serial.xonxoff = s.flow_control == "XON/XOFF"
-        # self.m_serial.rtscts = s.flow_control == "RTS/CTS"
-        # self.m_serial.dsrdtr = False  # pyserial does not have direct equivalent for "None"
-        # #eself.m_serial = serial.Serial(s.name, s.baud_rate, timeout=1)
+
         self.m_serial= serial.Serial(port=s.name, baudrate=s.baud_rate, bytesize=s.data_bits, parity = s.parity, timeout= s.stop_bits, xonxoff= s.flow_control)
         print(f"Port Name: {s.name}\nBaud Rate: {s.baud_rate}\nData Bits: {s.data_bits}\nParity: {s.parity}\nStop Bits: {s.stop_bits}\nFlow Control: {s.flow_control}")
         try:
@@ -118,6 +110,7 @@ class MainWindow(QMainWindow):
             print(f"Port is already closed")
         print(f"close_serial_port successful")
     
+    @Slot()
     def show_settings(self):
         print(f"Running show_settings...")
         self.m_settings.show()
@@ -156,53 +149,37 @@ class MainWindow(QMainWindow):
         
     @Slot()
     def abort_move(self):
-        print(f"Running abort_move...")
+       #print(f"Running abort_move...")
         if self.worker:
-            self.worker.abort_move()
+            self.worker.abort()
         
     def log_message(self, message):
         print(message)
 
-    def start_test_move(self):
-        if self.check_port_open():
-            self.worker_thread = QThread()
-            self.worker = Worker(self.m_serial)
-            self.worker.moveToThread(self.worker_thread)
+    # @Slot()
+    # def start_test_move(self):
+    #     if self.check_port_open():
+    #         self.worker_thread = QThread()
+    #         self.worker = Worker(self.m_serial)
+    #         self.worker.moveToThread(self.worker_thread)
 
-            self.worker_thread.started.connect(self.worker.test_move)
-            self.worker.finished.connect(self.worker_thread.quit)
-            self.worker.finished.connect(self.worker.deleteLater)
-            self.worker_thread.finished.connect(self.worker_thread.deleteLater)
+    #         self.worker_thread.started.connect(self.worker.test_move)
+    #         self.worker.finished.connect(self.worker_thread.quit)
+    #         self.worker.finished.connect(self.worker.deleteLater)
+    #         self.worker_thread.finished.connect(self.worker_thread.deleteLater)
 
-            self.worker.command_sent.connect(self.log_message)
-            self.worker.response_received.connect(self.log_message)
-            self.worker.motion_checked.connect(self.log_message)
-            self.worker.final_position_received.connect(self.log_message)
-            self.worker.error_occurred.connect(self.log_message)
+    #         self.worker.command_sent.connect(self.log_message)
+    #         self.worker.response_received.connect(self.log_message)
+    #         self.worker.motion_checked.connect(self.log_message)
+    #         self.worker.final_position_received.connect(self.log_message)
+    #         self.worker.error_occurred.connect(self.log_message)
 
-            self.worker_thread.start()
+    #         self.worker_thread.start()
 
-    def start_relative_move(self, commands):
-        if self.check_port_open():
-            self.worker_thread = QThread()
-            self.worker = Worker(self.m_serial)
-            self.worker.moveToThread(self.worker_thread)
-
-            self.worker_thread.started.connect(lambda: self.worker.relative_move(commands))
-            self.worker.finished.connect(self.worker_thread.quit)
-            self.worker.finished.connect(self.worker.deleteLater)
-            self.worker_thread.finished.connect(self.worker_thread.deleteLater)
-
-            self.worker.command_sent.connect(self.log_message)
-            self.worker.response_received.connect(self.log_message)
-            self.worker.motion_checked.connect(self.log_message)
-            self.worker.final_position_received.connect(self.log_message)
-            self.worker.error_occurred.connect(self.log_message)
-
-            self.worker_thread.start()
 
 
 #Move Commands
+    @Slot()
     def relative_move(self):
         print(f"Running relative_move...")
 
@@ -225,11 +202,42 @@ class MainWindow(QMainWindow):
         except ValueError:
             QMessageBox.warning(self, "Input Error", "All fields must contain valid numbers.")
             return
+           # Additional validation for ranges (optional)
+        if accel <= 0 or decel <= 0 or velocity <= 0:
+            QMessageBox.warning(self, "Input Error", "Accel, Decel, and Velocity must be positive values.")
+            return
+        
+            # Ensure the serial port is open
+        if not self.m_serial.isOpen():
+            QMessageBox.warning(self, "Error", "Serial port is not open.")
+            return
         
         print(f"Distance: {move_distance} counts\nVelocity: {move_velocity} counts/sec\nAcceleration: {move_accel} counts/sec^2\nDeceleration: {move_decel} counts/sec^2")
+        
+        #Generate commands
         cmds = self.generate_relative_move_command(distance, accel, decel, velocity)
-        self.start_relative_move(cmds)
-        print(f"relative_move successful")
+
+        #Create & start thread
+        self.worker_thread = QThread()
+        self.worker = Worker(self.m_serial)
+        self.worker.moveToThread(self.worker_thread)
+
+        #Connect signals and slots
+        self.worker_thread.started.connect(lambda: self.worker.relative_move(cmds))
+        self.worker.finished.connect(self.worker_thread.quit)
+        self.worker.finished.connect(self.worker.deleteLater)
+        self.worker_thread.finished.connect(self.worker_thread.deleteLater)
+
+        #handle worker signals
+        self.worker.command_sent.connect(self.log_message)
+        self.worker.response_received.connect(self.log_message)
+        self.worker.motion_checked.connect(self.log_message)
+        self.worker.final_position_received.connect(self.log_message)
+        self.worker.error_occurred.connect(self.log_message)
+
+        #start the thread
+        self.worker_thread.start()
+        print(f"Worker thread started for relative move")
 
     def generate_relative_move_command(self, move_distance, move_accel, move_decel, move_velocity):
         print(f"Running generate_relative_move_command...")
@@ -255,3 +263,39 @@ class MainWindow(QMainWindow):
         ]
         print(f"generate_relative_move_command successful")
         return cmds
+
+    @Slot()
+    def start_test_move(self):
+        print(f"Running start relative move")
+
+        cmds = [
+            '2 g r0x32',       # Initial position
+            '2 s r0x24 21',     # Desired state to "traj. generator drives position loop"
+            '2 s r0xc8 0x100',  # Trapezoidal relative move (same as 256)
+            '2 s r0xca 10000', # Position (1000 counts = 1 mm)
+            '2 s r0xcb 10000',   # Velocity (Max: 20000 counts/s)
+            '2 s r0xcc 20000',  # Acceleration
+            '2 s r0xcd 20000',  # Deceleration
+            '2 t 1'             # Execute trajectory
+        ]
+        #Create & start thread
+        self.worker_thread = QThread()
+        self.worker = Worker(self.m_serial)
+        self.worker.moveToThread(self.worker_thread)
+
+        #Connect signals and slots
+        self.worker_thread.started.connect(lambda: self.worker.relative_move(cmds))
+        self.worker.finished.connect(self.worker_thread.quit)
+        self.worker.finished.connect(self.worker.deleteLater)
+        self.worker_thread.finished.connect(self.worker_thread.deleteLater)
+
+        #handle worker signals
+        self.worker.command_sent.connect(self.log_message)
+        self.worker.response_received.connect(self.log_message)
+        self.worker.motion_checked.connect(self.log_message)
+        self.worker.final_position_received.connect(self.log_message)
+        self.worker.error_occurred.connect(self.log_message)
+
+        #start the thread
+        self.worker_thread.start()
+        print(f"Worker thread started for relative move")
